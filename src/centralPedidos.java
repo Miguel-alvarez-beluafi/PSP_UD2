@@ -1,6 +1,6 @@
 import java.io.*;
 import java.sql.SQLOutput;
-import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.*;
 
 
 public class centralPedidos {
@@ -13,10 +13,13 @@ public class centralPedidos {
 
     public static void main(String[] args) throws InterruptedException {
         //apartadoUno();
-        apartadoDos();
+        //apartadoDos();
+        //apartadoTres();
+        apartadoCuatro(true);
     }
+//APARTADO A
     public static void apartadoUno() throws InterruptedException {
-
+        System.out.println("APARTADO UNO---------------------------------------");
         //DICISIÓN DEL TRABAJO Y LANZAMIENTO DE HILOS
 
         int consPed=(int)Math.round(pedidos/consumidores);
@@ -57,7 +60,6 @@ public class centralPedidos {
         }
         System.out.println(comparacion);
     }
-
     public static class Consumidor extends Thread{
         private int posicion;
         private int rango;
@@ -82,9 +84,9 @@ public class centralPedidos {
         }
 
     }
-
+//APARTADO B
     public static class Cooperativa implements Runnable{
-        private final Object monitor = new Object();
+        private static final Object monitor = new Object();
         static boolean pedido=true;
         private final CountDownLatch puerta = new CountDownLatch(1);
 
@@ -128,6 +130,8 @@ public class centralPedidos {
     }
 
     public static void apartadoDos() throws InterruptedException{
+        System.out.println("APARTADO DOS---------------------------------------");
+
         Cooperativa cooperativa=new Cooperativa();
         Thread hiloTrabajador = new Thread(cooperativa, "trabajador");
         System.out.println("Antes: "+hiloTrabajador.getState());
@@ -153,6 +157,154 @@ public class centralPedidos {
             hiloTrabajador.join();
 
             System.out.println("Despues: "+hiloTrabajador.getState());
+        }
+    }
+//APARTADO C
+    private static int cantidad=0;
+    public static class CarreraInsegura extends Thread{
+        static final CyclicBarrier barrera = new CyclicBarrier(2,()->
+                System.out.println("Han llegado todos los hilos"));
+        @Override
+        public void run() {
+            try {
+                for(int i=0; i<10; i++){
+                    int prov=cantidad;
+                    barrera.await();
+                    cantidad=prov+1;
+                }
+            }catch(InterruptedException e){
+                System.out.println(e);
+                Thread.currentThread().interrupt();
+            }catch(BrokenBarrierException e){
+                System.out.println(e);
+            }
+
+        }
+    }
+    public static class CarreraSegura extends Thread{
+        static final Object monitor = new Object();
+        void sumar(){
+            synchronized (monitor){
+                cantidad++;
+            }
+        }
+        @Override
+        public void run(){
+            for(int i=0; i<10; i++){
+                sumar();
+            }
+        }
+    }
+    public static void apartadoTres() throws InterruptedException{
+        System.out.println("APARTADO TRES---------------------------------------");
+
+        Thread[] inseguroArray= new Thread[2];
+        for(int i=0; i<2; i++){
+            inseguroArray[i]=new CarreraInsegura();
+            inseguroArray[i].start();
+        }
+        for(Thread inseguro:inseguroArray){
+            try{
+                inseguro.join();
+            }finally{
+                inseguro.interrupt();
+            }
+        }
+        System.out.println("El resultado de la carrera insegura deberia ser 20 pero es: "+cantidad);
+        cantidad=0;
+        Thread[] seguroArray= new Thread[2];
+        for(int i=0; i<2; i++){
+            seguroArray[i]=new CarreraSegura();
+            seguroArray[i].start();
+        }
+        for(Thread seguro:seguroArray){
+            try{
+
+                seguro.join();
+            }finally{
+                seguro.interrupt();
+            }
+        }
+        System.out.println("El resultado de la carrera segura deberia ser 20 y, efectivamente, es "+cantidad);
+
+    }
+//APARTADO D
+    private static BlockingQueue<Integer> capacidad =new ArrayBlockingQueue<>(3);
+    private static int provisional=0;
+    public static class Productor extends Thread{
+        static int FIN=-1;
+        @Override
+        public void run(){
+            try{
+                for(int i=0; i<=pedidos; i++){
+                    capacidad.put(i);
+                }
+                System.out.println("Se han producido todos los ID");
+                for(int i =0; i<3;i++){
+                    capacidad.put(FIN);
+                }
+            }catch(InterruptedException e){
+                currentThread().interrupt();
+                System.out.println(e);
+            }
+        }
+    }
+    public static class Trabajador extends Thread{
+        private static final Object monitor=new Object();
+        private  boolean aviso=false;
+        @Override
+        public void run(){
+            System.out.println(Thread.currentThread().getName()+" empieza a trabajar");
+            while(!aviso){
+                try{
+                    int ident=capacidad.take();
+                    if(ident!=-1){
+                        synchronized (monitor){
+                            provisional+=ident;
+                            System.out.println(Thread.currentThread().getName()+"-> resultado del id "+ident+" es "+provisional);
+                        }
+                    }else{
+                        aviso=true;
+                    }
+                }catch (InterruptedException e){
+                    currentThread().interrupt();
+                    System.out.println(e);
+                }
+            }
+            System.out.println(Thread.currentThread().getName()+" ha termiando su jornada.");
+
+        }
+    }
+    public static void apartadoCuatro(boolean correcto){
+
+        if(correcto){
+            System.out.println("Arrancando productor");
+            Productor productor=new Productor();
+            productor.start();
+
+            System.out.println("Arrancando trabajadores");
+
+            Thread[] trabajadores=new Thread[consumidores];
+            for(int i=0; i<consumidores; i++){
+                trabajadores[i]=new Trabajador();
+                trabajadores[i].setName("Trabajador_"+i);
+                trabajadores[i].start();
+            }
+            try{
+                productor.join();
+            } catch (InterruptedException e) {
+                productor.interrupt();
+                System.out.println(e);
+            }
+            for(Thread trabajador:trabajadores){
+                try{
+                    trabajador.join();
+                } catch (InterruptedException e) {
+                    System.out.println(e);
+                    trabajador.interrupt();
+                }
+            }
+            System.out.println(provisional==(pedidos*(pedidos+1)/2)?"El resultado es correcto: "+provisional:"El resultado es "+provisional+" cuando debería ser "+(provisional=(pedidos*(pedidos+1)/2)));
         }
     }
 }
