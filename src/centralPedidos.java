@@ -1,6 +1,8 @@
 import java.io.*;
 import java.sql.SQLOutput;
+import java.util.Locale;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicReference;
 
 
 public class centralPedidos {
@@ -12,14 +14,32 @@ public class centralPedidos {
     private static int[] resultados=new int [consumidores];
 
     public static void main(String[] args) throws InterruptedException {
-        //apartadoUno();
-        //apartadoDos();
-        //apartadoTres();
-        apartadoCuatro(true);
+
+        switch(args[0].toString().toLowerCase().charAt(0)){
+            case 'a':
+                apartadoUno();
+                break;
+            case 'b':
+                apartadoDos();
+                break;
+            case 'c':
+                apartadoTres();
+                break;
+            case 'd':
+                if(args[0].toString().split("-")[1].equals("fallo")){
+                    apartadoCuatro(false);
+                }else{
+                    apartadoCuatro(true);
+                }
+                break;
+            default:
+                System.out.println("Parámetros introducidos incorrectos");
+        }
+
     }
 //APARTADO A
     public static void apartadoUno() throws InterruptedException {
-        System.out.println("APARTADO UNO---------------------------------------");
+        System.out.println("---------------------------------------APARTADO UNO---------------------------------------");
         //DICISIÓN DEL TRABAJO Y LANZAMIENTO DE HILOS
 
         int consPed=(int)Math.round(pedidos/consumidores);
@@ -128,9 +148,8 @@ public class centralPedidos {
             }
         }
     }
-
     public static void apartadoDos() throws InterruptedException{
-        System.out.println("APARTADO DOS---------------------------------------");
+        System.out.println("---------------------------------------APARTADO DOS---------------------------------------");
 
         Cooperativa cooperativa=new Cooperativa();
         Thread hiloTrabajador = new Thread(cooperativa, "trabajador");
@@ -164,10 +183,11 @@ public class centralPedidos {
     public static class CarreraInsegura extends Thread{
         static final CyclicBarrier barrera = new CyclicBarrier(2,()->
                 System.out.println("Han llegado todos los hilos"));
+        int REPETICIONES=1000+pedidos;
         @Override
         public void run() {
             try {
-                for(int i=0; i<10; i++){
+                for(int i=0; i<REPETICIONES; i++){
                     int prov=cantidad;
                     barrera.await();
                     cantidad=prov+1;
@@ -183,6 +203,8 @@ public class centralPedidos {
     }
     public static class CarreraSegura extends Thread{
         static final Object monitor = new Object();
+        int REPETICIONES=1000+pedidos;
+
         void sumar(){
             synchronized (monitor){
                 cantidad++;
@@ -190,13 +212,13 @@ public class centralPedidos {
         }
         @Override
         public void run(){
-            for(int i=0; i<10; i++){
+            for(int i=0; i<REPETICIONES; i++){
                 sumar();
             }
         }
     }
     public static void apartadoTres() throws InterruptedException{
-        System.out.println("APARTADO TRES---------------------------------------");
+        System.out.println("---------------------------------------APARTADO TRES---------------------------------------");
 
         Thread[] inseguroArray= new Thread[2];
         for(int i=0; i<2; i++){
@@ -219,7 +241,6 @@ public class centralPedidos {
         }
         for(Thread seguro:seguroArray){
             try{
-
                 seguro.join();
             }finally{
                 seguro.interrupt();
@@ -231,12 +252,26 @@ public class centralPedidos {
 //APARTADO D
     private static BlockingQueue<Integer> capacidad =new ArrayBlockingQueue<>(3);
     private static int provisional=0;
+    private static AtomicReference<Throwable> fallo = new AtomicReference<>();
+    private static boolean[] listos=new boolean[pedidos];
     public static class Productor extends Thread{
         static int FIN=-1;
+        boolean correcto=true;
+        Productor(boolean correcto){
+            this.correcto=correcto;
+        }
         @Override
         public void run(){
             try{
-                for(int i=0; i<=pedidos; i++){
+                for(int i=0; i<pedidos; i++){
+                    if(!correcto){
+                        if(i==5){
+                            throw new IllegalStateException("Fallo programado del productor");
+                        }
+                    }
+                    if(fallo.get()!=null){
+                        throw new IllegalStateException("FALLO EN LA DEMOSTRACIÓN",fallo.get());
+                    }
                     capacidad.put(i);
                 }
                 System.out.println("Se han producido todos los ID");
@@ -245,6 +280,7 @@ public class centralPedidos {
                 }
             }catch(InterruptedException e){
                 currentThread().interrupt();
+                fallo.compareAndSet(null, e);
                 System.out.println(e);
             }
         }
@@ -257,10 +293,18 @@ public class centralPedidos {
             System.out.println(Thread.currentThread().getName()+" empieza a trabajar");
             while(!aviso){
                 try{
+                    if(fallo.get()!=null){
+                        throw new IllegalStateException("FALLO EN LA DEMOSTRACIÓN",fallo.get());
+                    }
                     int ident=capacidad.take();
                     if(ident!=-1){
                         synchronized (monitor){
-                            provisional+=ident;
+                            //Con la siguiente línea se asegura que no se repitan identificacodres
+                            if (listos[ident]){
+                                throw new IllegalStateException("¡El identificador ya ha sido procesado!");
+                            }
+                            provisional+=ident+1;
+                            listos[ident]=true;
                             System.out.println(Thread.currentThread().getName()+"-> resultado del id "+ident+" es "+provisional);
                         }
                     }else{
@@ -268,6 +312,7 @@ public class centralPedidos {
                     }
                 }catch (InterruptedException e){
                     currentThread().interrupt();
+                    fallo.compareAndSet(null, e);
                     System.out.println(e);
                 }
             }
@@ -276,36 +321,59 @@ public class centralPedidos {
         }
     }
     public static void apartadoCuatro(boolean correcto){
+        System.out.println("---------------------------------------APARTADO TRES ("+(correcto?"correcto":"fallo")+")---------------------------------------");
 
-        if(correcto){
-            System.out.println("Arrancando productor");
-            Productor productor=new Productor();
-            productor.start();
+        System.out.println("Arrancando productor");
+        for(boolean puesto:listos){
+            puesto=false;
+        }
+        Productor productor=new Productor(correcto);
+        productor.setUncaughtExceptionHandler((hiloFallo, e)->{
+            fallo.set(e);
+            hiloFallo.interrupt();
+            System.out.println("ERROR EN "+hiloFallo.getName()+": "+e);
+        });
+        productor.start();
 
-            System.out.println("Arrancando trabajadores");
+        System.out.println("Arrancando trabajadores");
 
-            Thread[] trabajadores=new Thread[consumidores];
-            for(int i=0; i<consumidores; i++){
-                trabajadores[i]=new Trabajador();
-                trabajadores[i].setName("Trabajador_"+i);
-                trabajadores[i].start();
-            }
+        Thread[] trabajadores=new Thread[consumidores];
+        for(int i=0; i<consumidores; i++){
+            trabajadores[i]=new Trabajador();
+            trabajadores[i].setName("Trabajador_"+i);
+            trabajadores[i].setUncaughtExceptionHandler((hiloFallo, e)->{
+                fallo.set(e);
+                hiloFallo.interrupt();
+                System.out.println("ERROR EN "+hiloFallo.getName()+": "+e);
+            });
+            trabajadores[i].start();
+        }
+
+        try{
+            productor.join(2000);
+        } catch (InterruptedException e) {
+            productor.interrupt();
+            System.out.println(e);
+        }
+        for(Thread trabajador:trabajadores){
             try{
-                productor.join();
+                trabajador.join(2000);
             } catch (InterruptedException e) {
-                productor.interrupt();
                 System.out.println(e);
+                trabajador.interrupt();
             }
-            for(Thread trabajador:trabajadores){
-                try{
-                    trabajador.join();
-                } catch (InterruptedException e) {
-                    System.out.println(e);
-                    trabajador.interrupt();
-                }
+        }
+        for(boolean taquilla:listos){
+            if(!taquilla){
+                throw new IllegalStateException("Hay identificadores sin operar.");
             }
+        }
+        if(fallo.get()!=null){
+            System.out.println("Se han producido errores y no se ha completado la jornada de trabajo.");
+        }else{
             System.out.println(provisional==(pedidos*(pedidos+1)/2)?"El resultado es correcto: "+provisional:"El resultado es "+provisional+" cuando debería ser "+(provisional=(pedidos*(pedidos+1)/2)));
         }
+
     }
 }
 

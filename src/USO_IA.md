@@ -8,3 +8,5 @@ El problema era sencillamente que tení que poner la mayúscula que, de hecho, l
 No sabía como enviar información al hilo mediante un constructor y la solución era poner un public antes del mismo.
 ## setName() y diferencia entre Run y Start
 No entendía por qué no funcionaba setName y es porque al estar usando run() no se estaba creando un nuevo hilo.
+## Runnable, AtomicReference y UncaughtExceptionHandler.
+Le he pedido que me aclare que son estos conceptos porque no lo tenía claro al leer los códigos de clase.
